@@ -145,6 +145,28 @@ def _patch_instrument_imports(atheris: ModuleType) -> None:
 
     atheris.instrument_imports = instrument_imports
 
+def _patch_sys_intern() -> None:
+    """Позволяет sys.intern() безопасно работать с TaintedStr."""
+
+    original = sys.intern
+
+    if getattr(original, "__atheris_taint_aware__", False):
+        return
+
+    @wraps(original)
+    def taint_aware_intern(value):
+        # CPython не разрешает интернировать подклассы str.
+        # Для tainted-строк пропускаем интернирование,
+        # сохраняя исходный объект и его taint.
+        if isinstance(value, str) and type(value) is not str:
+            return value
+
+        return original(value)
+
+    taint_aware_intern.__atheris_taint_aware__ = True
+    taint_aware_intern.__wrapped_original__ = original
+
+    sys.intern = taint_aware_intern
 
 def install_into(atheris: ModuleType) -> list[str]:
     """Идемпотентно подключает санитайзеры к модулю atheris."""
@@ -162,6 +184,8 @@ def install_into(atheris: ModuleType) -> list[str]:
         return []
 
     print(f"[SANITIZER] enabled: {','.join(names)}", file=sys.stderr, flush=True)
+
+    _patch_sys_intern()
 
     _patch_setup(atheris, names)
     _patch_data_provider(atheris)
